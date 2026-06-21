@@ -1026,6 +1026,8 @@ class APIServerAdapter(BasePlatformAdapter):
         tool_start_callback=None,
         tool_complete_callback=None,
         gateway_session_key: Optional[str] = None,
+        model_override: Optional[str] = None,
+        provider_override: Optional[str] = None,
     ) -> Any:
         """
         Create an AIAgent instance using the gateway's runtime config.
@@ -1052,9 +1054,18 @@ class APIServerAdapter(BasePlatformAdapter):
         )
         from hermes_cli.tools_config import _get_platform_tools
 
-        runtime_kwargs = _resolve_runtime_agent_kwargs()
+        # Per-request model override (CloudCLI / OpenAI clients select a
+        # provider+model): resolve that provider's credentials instead of the
+        # configured default. No override → original config-driven behavior.
+        if model_override or provider_override:
+            runtime_kwargs = _resolve_runtime_agent_kwargs(
+                requested=provider_override, target_model=model_override
+            )
+            model = model_override or _resolve_gateway_model()
+        else:
+            runtime_kwargs = _resolve_runtime_agent_kwargs()
+            model = _resolve_gateway_model()
         reasoning_config = GatewayRunner._load_reasoning_config()
-        model = _resolve_gateway_model()
 
         user_config = _load_gateway_config()
         enabled_toolsets = sorted(_get_platform_tools(user_config, "api_server"))
@@ -1578,6 +1589,10 @@ class APIServerAdapter(BasePlatformAdapter):
         system_prompt = body.get("system_message") or body.get("instructions")
         if system_prompt is not None and not isinstance(system_prompt, str):
             return web.json_response(_openai_error("system_message must be a string", code="invalid_system_message"), status=400)
+        # Per-request model/provider override (CloudCLI model picker).
+        _rm = body.get("model"); _rp = body.get("provider")
+        model_override = _rm.strip() if isinstance(_rm, str) and _rm.strip() and _rm.strip() != "hermes-agent" else None
+        provider_override = _rp.strip() if isinstance(_rp, str) and _rp.strip() else None
         history = self._conversation_history_for_session(session_id)
         result, usage = await self._run_agent(
             user_message=user_message,
@@ -1585,6 +1600,8 @@ class APIServerAdapter(BasePlatformAdapter):
             ephemeral_system_prompt=system_prompt,
             session_id=session_id,
             gateway_session_key=gateway_session_key,
+            model_override=model_override,
+            provider_override=provider_override,
         )
         effective_session_id = result.get("session_id") if isinstance(result, dict) else session_id
         final_response = result.get("final_response", "") if isinstance(result, dict) else ""
@@ -1622,6 +1639,12 @@ class APIServerAdapter(BasePlatformAdapter):
         system_prompt = body.get("system_message") or body.get("instructions")
         if system_prompt is not None and not isinstance(system_prompt, str):
             return web.json_response(_openai_error("system_message must be a string", code="invalid_system_message"), status=400)
+
+        # Per-request model/provider override (CloudCLI model picker). The
+        # advertised logical id "hermes-agent" means "use the configured default".
+        _rm = body.get("model"); _rp = body.get("provider")
+        model_override = _rm.strip() if isinstance(_rm, str) and _rm.strip() and _rm.strip() != "hermes-agent" else None
+        provider_override = _rp.strip() if isinstance(_rp, str) and _rp.strip() else None
 
         loop = asyncio.get_running_loop()
         queue: "asyncio.Queue[Optional[tuple[str, Dict[str, Any]]]]" = asyncio.Queue()
@@ -1676,6 +1699,8 @@ class APIServerAdapter(BasePlatformAdapter):
                     stream_delta_callback=_delta,
                     tool_progress_callback=_tool_progress,
                     gateway_session_key=gateway_session_key,
+                    model_override=model_override,
+                    provider_override=provider_override,
                 )
                 final_response = result.get("final_response", "") if isinstance(result, dict) else ""
                 effective_session_id = result.get("session_id", session_id) if isinstance(result, dict) else session_id
@@ -3580,6 +3605,8 @@ class APIServerAdapter(BasePlatformAdapter):
         tool_complete_callback=None,
         agent_ref: Optional[list] = None,
         gateway_session_key: Optional[str] = None,
+        model_override: Optional[str] = None,
+        provider_override: Optional[str] = None,
     ) -> tuple:
         """
         Create an agent and run a conversation in a thread executor.
@@ -3612,6 +3639,8 @@ class APIServerAdapter(BasePlatformAdapter):
                     tool_start_callback=tool_start_callback,
                     tool_complete_callback=tool_complete_callback,
                     gateway_session_key=gateway_session_key,
+                    model_override=model_override,
+                    provider_override=provider_override,
                 )
                 if agent_ref is not None:
                     agent_ref[0] = agent

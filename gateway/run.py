@@ -1657,7 +1657,7 @@ logger = logging.getLogger(__name__)
 _AGENT_PENDING_SENTINEL = object()
 
 
-def _resolve_runtime_agent_kwargs() -> dict:
+def _resolve_runtime_agent_kwargs(requested=None, target_model=None) -> dict:
     """Resolve provider credentials for gateway-created AIAgent instances.
 
     Provider is read from ``config.yaml`` ``model.provider`` (the single
@@ -1665,6 +1665,11 @@ def _resolve_runtime_agent_kwargs() -> dict:
     var lookups internally for legacy compatibility, but the gateway does
     not consult environment variables for behavioral config — config.yaml
     is authoritative.
+
+    ``requested``/``target_model`` let callers (e.g. the api_server platform
+    handling a per-request model override from CloudCLI / OpenAI clients)
+    resolve a specific provider+model instead of the configured default.
+    Both ``None`` preserves the original config-driven behavior.
 
     If the primary provider fails with an authentication error, attempt to
     resolve credentials using the fallback provider chain from config.yaml
@@ -1678,7 +1683,7 @@ def _resolve_runtime_agent_kwargs() -> dict:
     from hermes_cli.auth import AuthError, is_rate_limited_auth_error
 
     try:
-        runtime = resolve_runtime_provider()
+        runtime = resolve_runtime_provider(requested=requested, target_model=target_model)
     except AuthError as auth_exc:
         # Distinguish a transient rate-limit/quota cap (credentials are fine,
         # re-auth cannot help) from a genuine auth failure (expired/revoked
